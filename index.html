@@ -12,7 +12,6 @@
 <meta name="robots" content="noindex">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
-<link rel="manifest" href="manifest.webmanifest">
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -377,7 +376,9 @@ input.line{width:100%;border:1px solid var(--line);background:var(--paper);borde
 (() => {
   const K = (() => { const m = location.hash.match(/k=([A-Za-z0-9]+)/); let k = m ? m[1] : "";
     try{ if(k) localStorage.setItem("qt-k", k); else k = localStorage.getItem("qt-k") || ""; }catch(e){}
-    if(m) history.replaceState(null, "", location.pathname + location.search);
+    if(!k){ k = ((window.prompt("처음 한 번만 열쇠를 넣어 주세요 (설치 주소의 k= 뒤 글자)") || "").match(/[A-Za-z0-9]{12,}/) || [""])[0];
+      try{ if(k) localStorage.setItem("qt-k", k); }catch(e){} }
+    if(k && !m) history.replaceState(null, "", location.pathname + location.search + "#k=" + k);
     return k; })();
   const $ = id => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if(cls) e.className = cls; if(text != null) e.textContent = text; return e; };
