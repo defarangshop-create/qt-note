@@ -310,6 +310,13 @@ input.line{width:100%;border:1px solid var(--line);background:var(--paper);borde
       <button data-r="month" aria-pressed="false">월간</button>
     </div>
     <div id="rBody"></div>
+    <section id="rpBox" style="margin-top:28px">
+      <h2 style="font-family:var(--serif);font-size:20px;margin:0 0 6px;color:var(--navy)">성경통독표 <small style="font-family:var(--sans);font-size:13px;font-weight:400;color:var(--soft)">1년 1독 · 하루 3~4장</small></h2>
+      <div id="rpToday"></div>
+      <div id="rpPct" style="margin-top:12px"></div>
+      <details class="guide" id="rpAll"><summary>전체 통독표</summary><div class="inner" id="rpList"></div></details>
+      <div class="addrow" style="margin-top:12px;align-items:center"><span style="font-size:14px;color:var(--soft)">시작한 날</span><input class="line" type="date" id="rpStart" style="max-width:180px"></div>
+    </section>
     <details class="guide" style="margin-top:26px">
       <summary>루틴 항목 편집</summary>
       <div class="inner">
@@ -424,15 +431,17 @@ input.line{width:100%;border:1px solid var(--line);background:var(--paper);borde
   let tab = "today", rMode = "day";
   let entries = {}, plan = {}, items = DEFAULT_ITEMS.slice(), pnotes = [], backups = {};
   let dirty = false, saveTimer = null;
+  let rp = {start: "2027-01-01", done: {}};
 
   /* ---------- storage: 이 기기에 먼저, 그다음 구글 시트 ---------- */
   const LSKEY = "qt-notes-gs";
   const lsLoad = () => { try{ return JSON.parse(localStorage.getItem(LSKEY)||"{}"); }catch(e){ return {}; } };
-  const lsSave = () => { try{ localStorage.setItem(LSKEY, JSON.stringify({entries, plan, items, pnotes, backups, BUILTIN_PLAN, BUILTIN_GUIDE})); }catch(e){} };
+  const lsSave = () => { try{ localStorage.setItem(LSKEY, JSON.stringify({entries, plan, items, pnotes, backups, BUILTIN_PLAN, BUILTIN_GUIDE, rp})); }catch(e){} };
   const L = lsLoad();
   entries = L.entries || {}; pnotes = Array.isArray(L.pnotes) ? L.pnotes : []; backups = L.backups || {}; plan = L.plan || {};
   if(Array.isArray(L.items) && L.items.length) items = L.items;
   BUILTIN_PLAN = L.BUILTIN_PLAN || {}; BUILTIN_GUIDE = L.BUILTIN_GUIDE || {};
+  if(L.rp && L.rp.start) rp = Object.assign({done:{}}, L.rp);
   const saveKey = (key, obj) => call("saveDoc", key, JSON.stringify(obj));
   const store = {
     saveEntry: (k, e) => saveKey("e-" + k, e),
@@ -800,7 +809,63 @@ input.line{width:100%;border:1px solid var(--line);background:var(--paper);borde
     p.append(el("small",null,label)); d.append(p); return d;
   }
 
+  /* ---------- 성경통독표 (1년 1독) ---------- */
+  const RP_CH = [50,40,27,36,34,24,21,4,31,24,22,25,29,36,10,13,10,42,150,31,12,8,66,52,5,48,12,14,3,9,1,4,7,3,3,3,2,14,4,28,16,24,21,28,16,16,13,6,6,4,4,5,3,6,4,3,1,13,5,5,3,5,1,1,1,22];
+  const RP_ALL = (() => { const names = Object.keys(BOOKS), a = []; RP_CH.forEach((n, b) => { for(let c = 1; c <= n; c++) a.push([names[b], c]); }); return a; })();
+  const RP_DAYS = 365;
+  function rpDay(i){ // i: 0..364 → [{book, from, to}]
+    const s0 = Math.floor(i * RP_ALL.length / RP_DAYS), s1 = Math.floor((i+1) * RP_ALL.length / RP_DAYS);
+    const out = [];
+    RP_ALL.slice(s0, s1).forEach(([b, c]) => { const last = out[out.length-1]; if(last && last.book === b) last.to = c; else out.push({book: b, from: c, to: c}); });
+    return out;
+  }
+  const rpLabel = i => rpDay(i).map(r => r.from === r.to ? `${r.book} ${r.from}장` : `${r.book} ${r.from}-${r.to}장`).join(" · ");
+  const rpIndex = k => Math.round((parseKey(k) - parseKey(rp.start)) / 86400000);
+  let rpTimer = null;
+  function rpSave(){ lsSave(); clearTimeout(rpTimer); rpTimer = setTimeout(() => queued("readplan", () => saveKey("readplan", rp)).catch(() => { $("saveState").textContent = "통독표를 저장하지 못했어요."; }), 600); }
+  function rpRow(i){
+    const row = el("label","ritem");
+    const cb = el("input"); cb.type = "checkbox"; cb.checked = !!rp.done[i+1];
+    cb.onchange = () => { if(cb.checked) rp.done[i+1] = 1; else delete rp.done[i+1]; rpSave(); renderReadPlan(); };
+    const d = parseKey(rp.start); d.setDate(d.getDate() + i);
+    const n = el("span","n", rpLabel(i)); n.prepend(el("div","auto",`${i+1}일째 · ${d.getMonth()+1}/${d.getDate()}`));
+    const first = rpDay(i)[0], a = el("a","ghost","읽기");
+    a.href = `https://www.bskorea.or.kr/bible/korbibReadpage.php?version=GAE&book=${BOOKS[first.book]}&chap=${first.from}`; a.target = "_blank"; a.rel = "noopener";
+    a.style.cssText = "padding:4px 10px;font-size:13px"; a.onclick = e => e.stopPropagation();
+    row.append(cb, n, a); return row;
+  }
+  function renderReadPlan(){
+    if(!$("rpBox")) return;
+    $("rpStart").value = rp.start;
+    const t = $("rpToday"); t.innerHTML = "";
+    const i = rpIndex(cur);
+    if(i < 0){ const d = parseKey(rp.start); t.append(el("p","auto",`${d.getFullYear()}년 ${d.getMonth()+1}월 ${d.getDate()}일부터 시작해요. 아래에서 시작한 날을 바꿀 수 있어요.`)); t.append(rpRow(0)); }
+    else if(i >= RP_DAYS){ t.append(el("p","auto","1년 통독 기간이 끝났어요. 새로 시작하려면 시작한 날을 바꿔 주세요.")); }
+    else t.append(rpRow(i));
+    const done = Object.keys(rp.done).length;
+    const pc = $("rpPct"); pc.innerHTML = ""; pc.append(pctBlock(done, RP_DAYS, `365일 중 ${done}일 읽음`));
+    if(i > 0 && i < RP_DAYS){ let miss = 0; for(let j = 0; j < i; j++) if(!rp.done[j+1]) miss++; if(miss) pc.append(el("div","auto",`밀린 날 ${miss}일 · 전체 통독표에서 체크할 수 있어요`)); }
+    if($("rpAll").open) rpRenderList();
+  }
+  function rpRenderList(){
+    const box = $("rpList"); box.innerHTML = "";
+    const months = {};
+    for(let i = 0; i < RP_DAYS; i++){ const d = parseKey(rp.start); d.setDate(d.getDate() + i); const m = `${d.getFullYear()}년 ${d.getMonth()+1}월`; (months[m] = months[m] || []).push(i); }
+    const now = rpIndex(cur);
+    Object.keys(months).forEach(m => {
+      const days = months[m], dn = days.filter(i => rp.done[i+1]).length;
+      const det = el("details","guide"); det.open = days.includes(now);
+      det.append(el("summary", null, `${m} (${dn}/${days.length})`));
+      const inner = el("div","inner"); days.forEach(i => inner.append(rpRow(i))); det.append(inner); box.append(det);
+    });
+  }
+  $("rpAll").addEventListener("toggle", () => { if($("rpAll").open) rpRenderList(); });
+  $("rpStart").onchange = () => { const v = $("rpStart").value; if(!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+    if(Object.keys(rp.done).length && !confirm("시작한 날을 바꾸면 날짜별 칸이 함께 옮겨져요. 바꿀까요?")){ $("rpStart").value = rp.start; return; }
+    rp.start = v; rpSave(); renderReadPlan(); };
+
   function renderRoutine(){
+    renderReadPlan();
     const box = $("rBody"); box.innerHTML = "";
     if(rMode === "day"){
       const d = parseKey(cur);
@@ -1024,6 +1089,7 @@ input.line{width:100%;border:1px solid var(--line);background:var(--paper);borde
         else if(id === "pnotes"){ if(Array.isArray(v.items)) pnotes = v.items; }
         else if(id === "builtin-plan") BUILTIN_PLAN = v.plan || {};
         else if(id === "builtin-guide") BUILTIN_GUIDE = v.guide || {};
+        else if(id === "readplan"){ if(v.start) rp = Object.assign({done:{}}, v); }
         else if(id.startsWith("e-")) remote[id.slice(2)] = v;
         else if(id.startsWith("bk-")) rbk[id.slice(3)] = v;
       });
